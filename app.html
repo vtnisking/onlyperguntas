@@ -8268,7 +8268,7 @@ body.ps-detail-open {
 }
 
 </style>
-    <link rel="stylesheet" href="/assets/chati-ui.css?v=28" />
+    <link rel="stylesheet" href="/assets/chati-ui.css?v=29" />
     <link rel="stylesheet" href="/assets/tema-roxo.css?v=1" />
   </head>
 
@@ -8371,6 +8371,7 @@ body.ps-detail-open {
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 3v4M17 5h4M5 17v3M3.5 18.5h3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
 </svg>
 
@@ -14264,19 +14265,67 @@ if (questions.length === 0) {
         ${renderPreviousQuestions(item, "button")}
         ${reservedByOther(item) ? "" : `
         ${renderReserveToggle(item)}
-        <button
+        ${item.can_answer === false ? "" : `<button
           type="button"
           class="mobile-question-quick-button"
           onclick="window.openQuickRepliesPicker('${answerId}')"
         >
           <svg class="ui-i"><use href="#i-zap"/></svg>
           Respostas rápidas
-        </button>`}
+        </button>`}`}
       </div>
 
       ${renderPreviousQuestions(item, "list")}
 
       ${reservedByOther(item) ? renderReservedLock(item) : `
+      <div class="mobile-question-actions">
+        <button
+          type="button"
+          class="mobile-question-action is-danger"
+          title="${item.group ? "Excluir as perguntas no Mercado Livre" : "Excluir a pergunta no Mercado Livre"}"
+          onclick="deleteMlQuestion('${item.id}', '${item.store_id}', this)"
+        >
+          <svg class="ui-i"><use href="#i-trash"/></svg>
+          <span>Excluir</span>
+        </button>
+        <button
+          type="button"
+          class="mobile-question-action"
+          title="Tirar da lista de pendentes (não apaga no Mercado Livre)"
+          onclick="removePendingQuestion('${item.id}', this)"
+        >
+          <svg class="ui-i"><use href="#i-check"/></svg>
+          <span>Remover</span>
+        </button>
+        ${
+          item.from?.id
+            ? `<button
+          type="button"
+          class="mobile-question-action"
+          title="Bloquear o comprador para novas perguntas"
+          onclick="blockMlBuyer('${item.from.id}', '${item.store_id}', this, '${item.id}')"
+        >
+          <svg class="ui-i"><use href="#i-lock"/></svg>
+          <span>Bloquear</span>
+        </button>`
+            : ""
+        }
+      </div>
+
+      ${
+        item.can_answer === false
+          ? `
+      <div class="question-unavailable-box mobile-unavailable">
+        <div class="question-unavailable-icon">!</div>
+        <div class="question-unavailable-content">
+          <strong>Pergunta indisponível</strong>
+          <p>${escapeHtml(item.unavailable_reason || "O produto foi vendido, o anúncio foi encerrado ou esta pergunta não está mais disponível no Mercado Livre.")}</p>
+          <button type="button" class="question-remove-button" onclick="removePendingQuestion('${item.id}', this)">
+            Remover das pendentes
+          </button>
+        </div>
+      </div>`
+          : `
       <div class="mobile-question-answer">
 
         <div class="mobile-question-textarea-wrap">
@@ -14321,7 +14370,8 @@ if (questions.length === 0) {
           </button>
         </div>
 
-      </div>
+      </div>`
+      }
       `}
 
     </article>
