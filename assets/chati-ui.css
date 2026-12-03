@@ -6121,3 +6121,41 @@ html[data-papel] body .mobile-sidemenu {
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }
+
+/* Card do celular: excluir, remover das pendentes e bloquear */
+html body .mobile-question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+html body .mobile-question-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html body .mobile-question-action .ui-i { width: 14px; height: 14px; }
+html body .mobile-question-action:active { transform: scale(.98); }
+html body .mobile-question-action.is-danger { color: #dc2626; border-color: color-mix(in srgb, #dc2626 35%, var(--border2)); }
+html body.dark .mobile-question-action.is-danger { color: #f87171; }
+html body .mobile-question-action:disabled { opacity: .6; }
+html body .mobile-unavailable { margin-top: 12px; }
+html body .mobile-question-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+html body .mobile-question-action { flex: none; padding: 0 6px; }
+/* Aviso de pergunta indisponível legível no escuro / roxo */
+html body.dark .question-unavailable-content strong { color: #fca5a5; }
+html body.dark .question-unavailable-content p { color: #fecaca; opacity: .85; }
+html body.dark .question-unavailable-icon { color: #f87171; }
