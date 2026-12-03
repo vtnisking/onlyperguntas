@@ -1020,9 +1020,9 @@ const canAnswer =
 
 const unavailableReason =
   productStatus === "closed"
-    ? "O produto foi vendido ou o anúncio foi encerrado."
+    ? "O produto foi vendido ou o estoque acabou, e o anúncio foi encerrado."
     : productStatus === "paused"
-      ? "O anúncio está pausado e não permite resposta no momento."
+      ? "O produto foi vendido ou o estoque acabou, por isso o anúncio está pausado."
       : null;
 
 allQuestions.push({

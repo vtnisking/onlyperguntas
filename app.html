@@ -12513,7 +12513,7 @@ function buildDesktopRow(item) {
                   <p>
                     ${
                       item.unavailable_reason ||
-                      "O produto foi vendido, o anúncio foi encerrado ou esta pergunta não está mais disponível no Mercado Livre."
+                      "O produto foi vendido ou o estoque acabou."
                     }
                   </p>
 
@@ -14319,7 +14319,7 @@ if (questions.length === 0) {
         <div class="question-unavailable-icon">!</div>
         <div class="question-unavailable-content">
           <strong>Pergunta indisponível</strong>
-          <p>${escapeHtml(item.unavailable_reason || "O produto foi vendido, o anúncio foi encerrado ou esta pergunta não está mais disponível no Mercado Livre.")}</p>
+          <p>${escapeHtml(item.unavailable_reason || "O produto foi vendido ou o estoque acabou.")}</p>
           <button type="button" class="question-remove-button" onclick="removePendingQuestion('${item.id}', this)">
             Remover das pendentes
           </button>
