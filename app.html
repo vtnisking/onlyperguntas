@@ -8268,7 +8268,7 @@ body.ps-detail-open {
 }
 
 </style>
-    <link rel="stylesheet" href="/assets/chati-ui.css?v=29" />
+    <link rel="stylesheet" href="/assets/chati-ui.css?v=30" />
     <link rel="stylesheet" href="/assets/tema-roxo.css?v=1" />
   </head>
 
@@ -13807,12 +13807,14 @@ window.releaseReservation = releaseReservation;
 
 if (questions.length === 0) {
   renderPendingDashboard(container);
+  showStoreErrors(container, data.store_errors);
   return;
 }
 
           cards.forEach((item) => {
             container.innerHTML += buildMobileCard(item);
           });
+          showStoreErrors(container, data.store_errors);
           restoreListState(listState);
         } catch (e) {
           console.error("Erro ao carregar perguntas:", e);
@@ -14467,6 +14469,7 @@ if (notificationBadge) {
             clearAllDrafts();
             closeDetail();
             renderPendingDashboard(listEl);
+            showStoreErrors(listEl, data.store_errors);
             return;
           }
 
@@ -14475,6 +14478,7 @@ if (notificationBadge) {
             wrapper.innerHTML = buildDesktopRow(item);
             listEl.appendChild(wrapper.firstElementChild);
           });
+          showStoreErrors(listEl, data.store_errors);
           restoreListState(listState);
         } catch (e) {
           console.error("Erro ao carregar perguntas:", e);
@@ -14485,6 +14489,32 @@ if (notificationBadge) {
             loadDesktopQuestions._retry = true;
             setTimeout(() => loadDesktopQuestions(true).finally(() => (loadDesktopQuestions._retry = false)), 2000);
           }
+        }
+      }
+
+      // Aviso quando alguma loja não carregou: sem isso a lista parecia
+      // "sem perguntas" enquanto o Mercado Livre tinha perguntas pendentes.
+      function showStoreErrors(container, errors) {
+        if (!container) return;
+        container.querySelector(".store-errors-banner")?.remove();
+        if (!Array.isArray(errors) || errors.length === 0) return;
+        const auth = errors.filter((e) => e.reason === "auth").map((e) => e.store_name);
+        const temp = errors.filter((e) => e.reason !== "auth").map((e) => e.store_name);
+        const list = (names) => names.map((n) => `<strong>${escapeHtml(n || "Loja")}</strong>`).join(", ");
+        const lines = [];
+        if (temp.length)
+          lines.push(`Não consegui buscar as perguntas de ${list(temp)} agora. Pode haver perguntas pendentes que não aparecem aqui. Tentando de novo...`);
+        if (auth.length)
+          lines.push(`A conexão com o Mercado Livre de ${list(auth)} expirou. Reconecte a conta em Lojas para voltar a receber as perguntas.`);
+        const el = document.createElement("div");
+        el.className = "store-errors-banner";
+        el.innerHTML = `<svg class="ui-i"><use href="#i-alert"/></svg><div>${lines.map((l) => `<p>${l}</p>`).join("")}</div>`;
+        container.prepend(el);
+        if (temp.length && !showStoreErrors._retry) {
+          showStoreErrors._retry = setTimeout(() => {
+            showStoreErrors._retry = null;
+            (isDesktop() ? loadDesktopQuestions : loadQuestions)(true);
+          }, 15000);
         }
       }
 
