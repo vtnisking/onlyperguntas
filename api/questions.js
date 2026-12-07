@@ -117,12 +117,31 @@ function periodStarts(now = new Date()) {
 const PERIOD_KEYS = ["today", "week", "month"];
 const emptyCounts = () => ({ today: 0, week: 0, month: 0 });
 
+// Repete a chamada ao Mercado Livre quando ele falha por instantes
+// (limite de requisições, erro 5xx ou demora). Sem isso, uma falha
+// momentânea fazia perguntas sumirem da lista.
+const ML_RETRY_STATUS = [408, 425, 429, 500, 502, 503, 504];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function mlGet(url, accessToken, tries = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await axios.get(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        timeout: 9000,
+      });
+    } catch (error) {
+      const status = error.response?.status;
+      const retry = !status || ML_RETRY_STATUS.includes(status);
+      if (!retry || attempt >= tries) throw error;
+      await sleep(status === 429 ? 800 * attempt : 300 * attempt);
+    }
+  }
+}
+
 async function mlGetWithRefresh(store, supabase, url) {
   try {
-    return await axios.get(url, {
-      headers: { Authorization: `Bearer ${store.access_token}` },
-      timeout: 9000,
-    });
+    return await mlGet(url, store.access_token);
   } catch (error) {
     const status = error.response?.status;
     const data = error.response?.data;
@@ -131,11 +150,52 @@ async function mlGetWithRefresh(store, supabase, url) {
     if (!expired) throw error;
     const fresh = await refreshStoreToken(store, supabase);
     store.access_token = fresh.access_token;
-    return await axios.get(url, {
-      headers: { Authorization: `Bearer ${fresh.access_token}` },
-      timeout: 9000,
-    });
+    store.refresh_token = fresh.refresh_token;
+    return await mlGet(url, fresh.access_token);
   }
+}
+
+// Todas as perguntas sem resposta da loja, da mais nova para a mais
+// antiga, página por página (antes vinha só a primeira página).
+async function fetchUnansweredQuestions(store, supabase, since) {
+  const LIMIT = 50;
+  const MAX = 1000;
+  const all = [];
+  for (let offset = 0; offset < MAX; offset += LIMIT) {
+    const url =
+      `https://api.mercadolibre.com/questions/search?seller_id=${store.seller_id}` +
+      `&status=UNANSWERED&sort_fields=date_created&sort_types=DESC&limit=${LIMIT}&offset=${offset}`;
+    const response = await mlGetWithRefresh(store, supabase, url);
+    const list = response.data?.questions || [];
+    all.push(...list);
+    const total = Number(response.data?.total ?? response.data?.paging?.total ?? 0);
+    const oldest = list[list.length - 1];
+    const reachedSince =
+      since && oldest?.date_created && new Date(oldest.date_created) < since;
+    if (list.length < LIMIT || reachedSince || (total && offset + LIMIT >= total)) break;
+  }
+  // Sem duplicadas (a lista pode mudar enquanto pagina)
+  const seen = new Set();
+  return all.filter((q) => {
+    const id = String(q.id);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+// Executa fn em cada item, poucos por vez, mantendo a ordem
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 // Percorre as perguntas da loja (mais novas primeiro) até o início do mês
@@ -283,14 +343,7 @@ async function handleResponseTimes(res, supabase, companyId) {
 
 async function getProductData(itemId, accessToken) {
   try {
-    const response = await axios.get(
-      `https://api.mercadolibre.com/items/${itemId}`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      },
-    );
+    const response = await mlGet(`https://api.mercadolibre.com/items/${itemId}`, accessToken);
 
     const item = response.data;
 
@@ -344,14 +397,7 @@ async function getCustomerData(userId, accessToken) {
       };
     }
 
-    const response = await axios.get(
-      `https://api.mercadolibre.com/users/${userId}`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      },
-    );
+    const response = await mlGet(`https://api.mercadolibre.com/users/${userId}`, accessToken);
 
     const user = response.data;
 
@@ -380,13 +426,9 @@ async function getPreviousQuestions(store, question, supabase) {
       return [];
     }
 
-    const response = await axios.get(
+    const response = await mlGet(
       `https://api.mercadolibre.com/questions/search?seller_id=${store.seller_id}&item_id=${question.item_id}&limit=50`,
-      {
-        headers: {
-          Authorization: `Bearer ${store.access_token}`,
-        },
-      },
+      store.access_token,
     );
 
     const allQuestions = response.data.questions || [];
@@ -472,23 +514,23 @@ async function getQuestionStatus(
   accessToken,
 ) {
   try {
-    const response = await axios.get(
+    const response = await mlGet(
       `https://api.mercadolibre.com/questions/${questionId}`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      },
+      accessToken,
     );
 
-    return response.data;
+    return { data: response.data };
   } catch (error) {
+    const status = error.response?.status;
     console.error(
       `Erro ao validar pergunta ${questionId}:`,
+      status,
       error.response?.data || error.message,
     );
 
-    return null;
+    // Só some da lista se o Mercado Livre disser que ela não existe.
+    // Qualquer outra falha: mantém a pergunta (melhor sobrar do que faltar).
+    return status === 404 ? { notFound: true } : { failed: true };
   }
 }
 
@@ -898,181 +940,154 @@ const hiddenQuestionIds = new Set(
 );
 
     const allQuestions = [];
+    const storeErrors = [];
 
-    for (let store of stores) {
-      try {
-        let response;
+    const buildQuestion = async (store, question) => {
+      const [statusResult, productData, customerData, previousQuestions] =
+        await Promise.all([
+          getQuestionStatus(question.id, store.access_token),
+          getProductData(question.item_id, store.access_token),
+          getCustomerData(question.from?.id, store.access_token),
+          getPreviousQuestions(store, question, supabase),
+        ]);
 
-        try {
-          response = await axios.get(
-            `https://api.mercadolibre.com/questions/search?seller_id=${store.seller_id}&status=UNANSWERED`,
-            {
-              headers: {
-                Authorization: `Bearer ${store.access_token}`,
-              },
-            },
-          );
-        } catch (tokenError) {
-          const errorData = tokenError.response?.data;
-          const status = tokenError.response?.status;
+      // Pergunta não existe mais no Mercado Livre
+      if (statusResult.notFound) return null;
 
-          const tokenExpired =
-            errorData?.message === "invalid_token" ||
-            errorData?.error === "invalid_token" ||
-            status === 401;
+      // Se a conferência falhou, vale o que veio da busca (que já é "sem resposta")
+      const liveQuestion = statusResult.data || question;
 
-          if (!tokenExpired) {
-            throw tokenError;
-          }
-
-          store = await refreshStoreToken(store, supabase);
-
-          response = await axios.get(
-            `https://api.mercadolibre.com/questions/search?seller_id=${store.seller_id}&status=UNANSWERED`,
-            {
-              headers: {
-                Authorization: `Bearer ${store.access_token}`,
-              },
-            },
-          );
-        }
-
-        const questions = response.data.questions || [];
-
-for (const question of questions) {
-  if (
-    hiddenQuestionIds.has(
-      String(question.id),
-    )
-  ) {
-    continue;
-  }
-
-  // Se o Superadmin definiu um marco de início,
-  // ignora perguntas criadas antes dele.
-  if (
-    questionsSince &&
-    question.date_created &&
-    new Date(question.date_created) < questionsSince
-  ) {
-    continue;
-  }
-
-  const [
-    liveQuestion,
-    productData,
-    customerData,
-    previousQuestions,
-  ] = await Promise.all([
-    getQuestionStatus(
-      question.id,
-      store.access_token,
-    ),
-
-    getProductData(
-      question.item_id,
-      store.access_token,
-    ),
-
-    getCustomerData(
-      question.from?.id,
-      store.access_token,
-    ),
-
-    getPreviousQuestions(
-      store,
-      question,
-      supabase,
-    ),
-  ]);
-        
-            // Pergunta não existe mais no Mercado Livre
-if (!liveQuestion) {
-  continue;
-}
-
-// Não está mais realmente pendente
-if (
-  String(liveQuestion.status).toUpperCase() !==
-  "UNANSWERED"
-) {
-  continue;
-}
-
-// Pergunta removida da publicação
-if (
-  liveQuestion.deleted_from_listing === true
-) {
-  continue;
-}
-
-// Pergunta bloqueada / retida
-if (liveQuestion.hold === true) {
-  continue;
-}
-
-const productStatus =
-  productData.status;
-
-const canAnswer =
-  productStatus !== "closed" &&
-  productStatus !== "paused";
-
-const unavailableReason =
-  productStatus === "closed"
-    ? "O produto foi vendido ou o estoque acabou, e o anúncio foi encerrado."
-    : productStatus === "paused"
-      ? "O produto foi vendido ou o estoque acabou, por isso o anúncio está pausado."
-      : null;
-
-allQuestions.push({
-  ...question,
-
-  status: liveQuestion.status,
-  hold: liveQuestion.hold === true,
-  deleted_from_listing:
-    liveQuestion.deleted_from_listing === true,
-
-  store_name: store.name,
-  store_id: store.id,
-
-  product_title: productData.title,
-  product_sku: productData.sku,
-  product_thumbnail: productData.thumbnail,
-  product_link: productData.permalink,
-  product_quantity: productData.available_quantity,
-  product_price: productData.price,
-
-  product_status: productStatus,
-  can_answer: canAnswer,
-
-unavailable_reason:
-  unavailableReason,
-
-  client_name: customerData.name,
-  client_nickname: customerData.nickname,
-
-  previous_questions: previousQuestions,
-
-  reservation: publicReservation(
-    reservations.get(String(question.id)),
-    profile,
-  ),
-
-});
-        }
-      } catch (storeError) {
-        console.error(
-          `Erro na loja ${store.name}:`,
-          storeError.response?.data || storeError.message,
-        );
+      // Não está mais realmente pendente
+      if (String(liveQuestion.status || "UNANSWERED").toUpperCase() !== "UNANSWERED") {
+        return null;
       }
-    }
+
+      // Pergunta removida da publicação
+      if (liveQuestion.deleted_from_listing === true) return null;
+
+      // Pergunta bloqueada / retida
+      if (liveQuestion.hold === true) return null;
+
+      const productStatus = productData.status;
+      const canAnswer = productStatus !== "closed" && productStatus !== "paused";
+      const unavailableReason =
+        productStatus === "closed"
+          ? "O produto foi vendido ou o estoque acabou, e o anúncio foi encerrado."
+          : productStatus === "paused"
+            ? "O produto foi vendido ou o estoque acabou, por isso o anúncio está pausado."
+            : null;
+
+      return {
+        ...question,
+
+        status: "UNANSWERED",
+        hold: false,
+        deleted_from_listing: false,
+
+        store_name: store.name,
+        store_id: store.id,
+
+        product_title: productData.title,
+        product_sku: productData.sku,
+        product_thumbnail: productData.thumbnail,
+        product_link: productData.permalink,
+        product_quantity: productData.available_quantity,
+        product_price: productData.price,
+
+        product_status: productStatus,
+        can_answer: canAnswer,
+        unavailable_reason: unavailableReason,
+
+        client_name: customerData.name,
+        client_nickname: customerData.nickname,
+
+        previous_questions: previousQuestions,
+
+        reservation: publicReservation(
+          reservations.get(String(question.id)),
+          profile,
+        ),
+      };
+    };
+
+    // Lojas em paralelo; dentro de cada loja, algumas perguntas por vez
+    await Promise.all(
+      stores.map(async (store) => {
+        try {
+          const questions = (
+            await fetchUnansweredQuestions(store, supabase, questionsSince)
+          ).filter((question) => {
+            if (hiddenQuestionIds.has(String(question.id))) return false;
+            // Se o Superadmin definiu um marco de início,
+            // ignora perguntas criadas antes dele.
+            if (
+              questionsSince &&
+              question.date_created &&
+              new Date(question.date_created) < questionsSince
+            ) {
+              return false;
+            }
+            return true;
+          });
+
+          const built = await mapLimit(questions, 5, async (question) => {
+            try {
+              return await buildQuestion(store, question);
+            } catch (questionError) {
+              console.error(
+                `Erro ao montar pergunta ${question.id} da loja ${store.name}:`,
+                questionError.response?.data || questionError.message,
+              );
+              // Nunca esconder uma pergunta pendente por erro nosso
+              return {
+                ...question,
+                status: "UNANSWERED",
+                hold: false,
+                deleted_from_listing: false,
+                store_name: store.name,
+                store_id: store.id,
+                product_title: question.item_id,
+                can_answer: true,
+                previous_questions: [],
+                reservation: publicReservation(
+                  reservations.get(String(question.id)),
+                  profile,
+                ),
+              };
+            }
+          });
+
+          allQuestions.push(...built.filter(Boolean));
+        } catch (storeError) {
+          console.error(
+            `Erro na loja ${store.name}:`,
+            storeError.response?.data || storeError.message,
+          );
+          const status = storeError.response?.status;
+          const data = storeError.response?.data;
+          const authProblem =
+            status === 401 ||
+            status === 403 ||
+            data?.error === "invalid_grant" ||
+            data?.message === "invalid_token";
+          storeErrors.push({
+            store_id: store.id,
+            store_name: store.name,
+            reason: authProblem ? "auth" : "temporary",
+          });
+        }
+      }),
+    );
+
+    allQuestions.sort(
+      (x, y) => new Date(x.date_created || 0) - new Date(y.date_created || 0),
+    );
 
     return res.status(200).json({
       success: true,
       total: allQuestions.length,
       questions: allQuestions,
+      store_errors: storeErrors,
       questions_since: company.questions_since || null,
     });
   } catch (error) {

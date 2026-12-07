@@ -6159,3 +6159,16 @@ html body .mobile-question-action { flex: none; padding: 0 6px; }
 html body.dark .question-unavailable-content strong { color: #fca5a5; }
 html body.dark .question-unavailable-content p { color: #fecaca; opacity: .85; }
 html body.dark .question-unavailable-icon { color: #f87171; }
+
+/* Aviso: loja que não carregou as perguntas */
+.store-errors-banner {
+  display: flex; gap: 10px; align-items: flex-start;
+  margin: 0 0 12px; padding: 12px 14px; border-radius: 12px;
+  background: #fff7ed; border: 1px solid #fdba74; color: #9a3412;
+  font-size: 13px; line-height: 1.45;
+}
+.store-errors-banner .ui-i { width: 18px; height: 18px; flex: none; margin-top: 1px; color: #ea580c; }
+.store-errors-banner p { margin: 0; }
+.store-errors-banner p + p { margin-top: 6px; }
+body.dark .store-errors-banner { background: rgba(234, 88, 12, .12); border-color: rgba(251, 146, 60, .45); color: #fed7aa; }
+body.dark .store-errors-banner .ui-i { color: #fb923c; }
